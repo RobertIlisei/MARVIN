@@ -256,7 +256,7 @@ describe("backlog store — provisional capture (ADR-0047)", () => {
     expect(r.ok && r.item.status === "open").toBe(true);
   });
 
-  // Explicit timeout: this fills the rail with MAX_OPEN_ITEMS (500 since v1.1.1) sequential
+  // Explicit timeout: this fills the rail with MAX_OPEN_ITEMS (700 since 2026-12-01) sequential
   // adds, each a real file write + index rebuild — ~400 filesystem ops. It runs
   // in ~1.3 s on a local SSD but exceeded vitest's 5 s default on GitHub's
   // slower runners, which is why the `test` workflow went red from v0.1.56 (the

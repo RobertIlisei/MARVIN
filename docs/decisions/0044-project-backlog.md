@@ -490,3 +490,9 @@ with a digest, the metrics panel, and age flags in the review.
       `BacklogPaging` in MARVINLogic).
 - [x] Severity normalised and validated, aliases write `kind` / `blockedOn`, the
       cap refuses with advice (`backlog-mcp.test.ts`).
+
+## Addendum 2026-12-01 — open-item cap 500 → 700
+
+`MAX_OPEN_ITEMS` (`sidecar/packages/runtime/src/backlog.ts`) was raised from
+500 to 700 at the owner's request ("Raise the Marvin backlog cap to 700
+items"). Same rail, same provisional bypass (ADR-0047); only the number moved.
