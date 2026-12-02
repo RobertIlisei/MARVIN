@@ -11,6 +11,7 @@
 import { readFile, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import Anthropic from "@anthropic-ai/sdk";
+import { graphTooLargeMb, graphTooLargeMessage } from "./read-graph";
 
 const DEFAULT_DOCS = ["BUSINESS_OVERVIEW.md", "PROJECT_STATUS.md", "README.md"];
 const DEFAULT_MODEL = "claude-haiku-4-5";
@@ -171,6 +172,10 @@ export async function refreshDocs(options: RefreshDocsOptions): Promise<RefreshD
     };
   }
 
+  const bigMb = graphTooLargeMb(graphPath);
+  if (bigMb !== null) {
+    return { ok: false, graphPath, error: graphTooLargeMessage(graphPath, bigMb) };
+  }
   const graphRaw = await readFile(graphPath, "utf-8");
   const graph = JSON.parse(graphRaw) as {
     nodes?: Array<Record<string, unknown>>;

@@ -66,6 +66,57 @@ interface RawNodeLink {
   edges?: GraphLink[];
 }
 
+
+// ── In-process size guard ───────────────────────────────────────────────
+// A real project's graph.json reached 347 MB; JSON.parse of it costs 2-3 GB
+// of heap, and several concurrent turns exhausted the sidecar's 8 GB limit
+// (four crashes in 24 h, 2026-12-02). Every whole-graph parse goes through
+// `readGraphJson`, which refuses a file above this limit; the heavy work then
+// happens in a short-lived `graphify` subprocess (see large-graph.ts).
+export const GRAPH_INPROC_DEFAULT_MB = 64;
+
+/** `MARVIN_GRAPH_INPROC_MAX_MB`: integer 8..1024, anything else → default. */
+export function graphInprocMaxMb(env: NodeJS.ProcessEnv = process.env): number {
+  const raw = env.MARVIN_GRAPH_INPROC_MAX_MB?.trim();
+  if (!raw || !/^\d+$/.test(raw)) return GRAPH_INPROC_DEFAULT_MB;
+  const n = Number(raw);
+  return n >= 8 && n <= 1024 ? n : GRAPH_INPROC_DEFAULT_MB;
+}
+
+/** Size in whole MB when the file exceeds the in-process limit, else null. */
+export function graphTooLargeMb(graphPath: string): number | null {
+  try {
+    const bytes = statSync(graphPath).size;
+    return bytes > graphInprocMaxMb() * 1024 * 1024 ? Math.ceil(bytes / (1024 * 1024)) : null;
+  } catch {
+    return null;
+  }
+}
+
+export class GraphTooLargeError extends Error {
+  constructor(
+    readonly graphPath: string,
+    readonly mb: number,
+  ) {
+    super(graphTooLargeMessage(graphPath, mb));
+    this.name = "GraphTooLargeError";
+  }
+}
+
+export function graphTooLargeMessage(graphPath: string, mb: number): string {
+  return (
+    `graph too large for in-process reads (${mb} MB > ${graphInprocMaxMb()} MB limit, ${graphPath}); ` +
+    "use the graphify CLI (graph_query, or `graphify query`/`graphify path`/`graphify explain` in a shell)."
+  );
+}
+
+/** The one place a graph file is parsed in-process. Throws GraphTooLargeError over the limit. */
+export function readGraphJson<T = RawNodeLink>(graphPath: string): T {
+  const mb = graphTooLargeMb(graphPath);
+  if (mb !== null) throw new GraphTooLargeError(graphPath, mb);
+  return JSON.parse(readFileSync(graphPath, "utf-8")) as T;
+}
+
 export interface GraphSummary {
   ok: boolean;
   path: string;
@@ -103,14 +154,14 @@ function emptySummary(path: string, error: string | null): GraphSummary {
 }
 
 /**
- * Every node in the graph, or `[]` when it is absent/unreadable. The whole
- * file is parsed each call — graph.json is a few MB and the callers are
- * per-turn tools, so a cache would buy little and go stale on every refresh.
+ * Every node in the graph, or `[]` when it is absent/unreadable/over the
+ * in-process limit. The whole file is parsed each call (under the limit) — the
+ * callers are per-turn tools, so a cache would go stale on every refresh.
  */
 export function loadGraphNodes(graphPath: string): GraphNode[] {
   if (!existsSync(graphPath)) return [];
   try {
-    const raw = JSON.parse(readFileSync(graphPath, "utf-8")) as RawNodeLink;
+    const raw = readGraphJson(graphPath);
     return Array.isArray(raw.nodes) ? raw.nodes : [];
   } catch {
     return [];
@@ -126,7 +177,7 @@ export function summarizeGraph(graphPath: string): GraphSummary {
   try {
     const st = statSync(graphPath);
     updatedAt = new Date(st.mtimeMs).toISOString();
-    raw = JSON.parse(readFileSync(graphPath, "utf-8")) as RawNodeLink;
+    raw = readGraphJson(graphPath);
   } catch (err) {
     return emptySummary(graphPath, err instanceof Error ? err.message : String(err));
   }
@@ -217,7 +268,7 @@ export interface ResolvedNode {
 function loadRaw(graphPath: string): { raw: RawNodeLink; nodes: GraphNode[]; links: GraphLink[] } | null {
   if (!existsSync(graphPath)) return null;
   try {
-    const raw = JSON.parse(readFileSync(graphPath, "utf-8")) as RawNodeLink;
+    const raw = readGraphJson(graphPath);
     const nodes = Array.isArray(raw.nodes) ? raw.nodes : [];
     const links = Array.isArray(raw.links)
       ? raw.links

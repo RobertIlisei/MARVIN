@@ -20,7 +20,11 @@ export {
   nodeLabelIndex,
   type GraphSummary,
   getNeighbors,
+  graphInprocMaxMb,
+  GraphTooLargeError,
   graphPathForScope,
+  graphTooLargeMb,
+  graphTooLargeMessage,
   type Neighbor,
   type PathHop,
   resolveNode,
@@ -29,6 +33,7 @@ export {
   shortestPath,
   summarizeGraph,
 } from "./read-graph";
+export { queryLargeGraphViaCli } from "./large-graph";
 export { type RefreshDocsResult, refreshDocs } from "./refresh-docs";
 export { type GraphifyRefreshResult, maybeRefreshGraphify } from "./watchdog";
 export {

@@ -65,11 +65,14 @@ import { buildCallIndex, callersOf } from "./call-index";
 import { changedFilesOnBranch, changeImpact, renderChangeImpact } from "./change-impact";
 import { crossLayerReferences, renderCrossLayer } from "./cross-layer-refs";
 import { graphifyEnv, graphifyExtrasHint, graphifyMissingHint, resolveGraphifyBin } from "./graphify-bin";
+import { queryLargeGraphViaCli } from "./large-graph";
 import { resolveGraphRoot } from "./worktree-graph";
 import {
   type GraphScope,
   getNeighbors,
   graphPathForScope,
+  graphTooLargeMb,
+  graphTooLargeMessage,
   loadGraphNodes,
   nodeLabelIndex,
   nodeLabelResolver,
@@ -284,6 +287,12 @@ export function graphMcpTools(workDir: string, opts: { cwd?: string | undefined 
       const sections: string[] = [];
       for (const sc of scopes) {
         const path = pathFor(sc);
+        const big = graphTooLargeMb(path);
+        if (big !== null) {
+          const r = await queryLargeGraphViaCli(path, query, big, workDir);
+          sections.push(`[${sc}] ${r.ok ? `(via graphify CLI — graph is ${big} MB)\n${r.text}` : r.text}`);
+          continue;
+        }
         const hits = searchGraph(path, query, per);
         if (hits.length === 0) {
           sections.push(`[${sc}] no hits for "${query}"`);
@@ -329,6 +338,11 @@ export function graphMcpTools(workDir: string, opts: { cwd?: string | undefined 
       let foundAny = false;
       for (const sc of scopes) {
         const path = pathFor(sc);
+        const big = graphTooLargeMb(path);
+        if (big !== null) {
+          sections.push(`[${sc}] ${graphTooLargeMessage(path, big)}`);
+          continue;
+        }
         const result = getNeighbors(path, node, cap);
         if (!result) {
           sections.push(`[${sc}] no node matching '${node}'`);
@@ -381,6 +395,11 @@ export function graphMcpTools(workDir: string, opts: { cwd?: string | undefined 
       let foundAny = false;
       for (const sc of scopes) {
         const path = pathFor(sc);
+        const big = graphTooLargeMb(path);
+        if (big !== null) {
+          sections.push(`[${sc}] ${graphTooLargeMessage(path, big)}`);
+          continue;
+        }
         const fromNode = resolveNode(path, from);
         const toNode = resolveNode(path, to);
         if (!fromNode || !toNode) {
@@ -612,6 +631,8 @@ export function graphMcpTools(workDir: string, opts: { cwd?: string | undefined 
         .describe("Max callers to list. Default 30."),
     },
     async ({ symbol, depth, limit }) => {
+      const bigCode = graphTooLargeMb(pathFor("code"));
+      if (bigCode !== null) return errorResult(graphTooLargeMessage(pathFor("code"), bigCode));
       const root = codeRoot().root;
       const index = buildCallIndex(root);
       if (index.files === 0) {
@@ -800,6 +821,11 @@ export function graphMcpTools(workDir: string, opts: { cwd?: string | undefined 
       const cap = limit ?? 60;
       const sections: string[] = [];
       for (const sc of scopes) {
+        const big = graphTooLargeMb(pathFor(sc));
+        if (big !== null) {
+          sections.push(`[${sc}] ${graphTooLargeMessage(pathFor(sc), big)}`);
+          continue;
+        }
         const nodes = loadGraphNodes(pathFor(sc));
         if (nodes.length === 0) {
           sections.push(`[${sc}] graph absent or empty`);
@@ -855,6 +881,8 @@ export function graphMcpTools(workDir: string, opts: { cwd?: string | undefined 
       limit: z.number().int().min(1).max(200).optional().describe("Max external callers to list. Default 40."),
     },
     async ({ files, base, limit }) => {
+      const bigCode = graphTooLargeMb(pathFor("code"));
+      if (bigCode !== null) return errorResult(graphTooLargeMessage(pathFor("code"), bigCode));
       const root = codeRoot().root;
       const index = buildCallIndex(root);
       if (index.files === 0) {

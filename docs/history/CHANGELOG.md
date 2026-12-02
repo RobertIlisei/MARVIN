@@ -8,6 +8,24 @@ For the live picture of what's active, deferred, or not planned, see [`docs/road
 
 ---
 
+- **2026-12-02 - The sidecar no longer parses a huge graph.json in its own heap (ADR-0041 addendum).**
+
+  *Symptom.* The bundled sidecar died four times in 24 h with "Reached heap
+  limit" (limit already ~8 GB); RSS jumped 2.3 -> 7.5 GB in two minutes while
+  graph work ran. *Cause.* A real project's `graphify-out/graph.json` is 347 MB
+  and every graph reader (`read-graph.ts`, `call-index.ts`, `refresh-docs.ts`,
+  the per-turn pre-orientation in `sdk-runner.ts`) `JSON.parse`d the whole file
+  in-process, ~2-3 GB each, several concurrent turns at once. *Fix.* One guard,
+  `readGraphJson` / `graphTooLargeMb`: a file above `MARVIN_GRAPH_INPROC_MAX_MB`
+  (integer 8..1024, default 64) is never parsed in-process. Pre-orientation is
+  skipped with `{"kind":"graph.preorient.skipped","reason":"graph-too-large"}`;
+  `graph_search` answers through `graphify query` in a subprocess (argv array,
+  30 s, 1 MB); summary / neighbors / path / community / affected /
+  change_impact return "graph too large for in-process reads; use the graphify
+  CLI". *Verification.* `graphify-bridge/tests/large-graph.test.ts` and
+  `runtime/tests/preorient-large-graph.test.ts` (JSON.parse spy: never called
+  over the limit).
+
 - **2026-11-27 — The project backlog: done is derived from git, closed items are indexed, the schema is checked (ADR-0044 amendment).**
 
   *Symptom.* On the owner's real project the store held 2,837 item files (293

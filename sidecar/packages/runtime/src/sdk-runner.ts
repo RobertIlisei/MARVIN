@@ -32,7 +32,7 @@ import { type AgentDefinition, type CanUseTool,
   query,
   type SDKMessage,
 } from "@anthropic-ai/claude-agent-sdk";
-import { createGraphMcpServer, searchGraph } from "@marvin/graphify-bridge";
+import { createGraphMcpServer, graphTooLargeMb, type SearchHit, searchGraph } from "@marvin/graphify-bridge";
 import { describeLane, laneVerdict } from "@marvin/tools/lanes";
 import { classifyMeteredCiRisk, describeMeteredCiRisk, meteredCiAlternative } from "@marvin/tools/metered-ci";
 import { isSubagentDispatch, isTrustedMcpName, KNOWN_TOOL_NAMES, looksLikeSubagentDispatch, type McpProvenance, mcpToolPolicy, PLAYWRIGHT_SERVER_KEY, type ToolName, toolPolicy } from "@marvin/tools/policy";
@@ -123,6 +123,23 @@ import {
   localOnlyIntegrationPolicy,markWorktreeFinished, 
   sessionOwnChanges, sessionWorktreePolicy,sweepWorktrees, type WorktreeState,
 } from "./worktrees";
+
+
+/**
+ * Pre-orientation search, guarded against a graph.json too big to parse in
+ * the sidecar heap (a 347 MB graph crashed it four times in 24 h). Over the
+ * limit: no hits, one telemetry line; the model's own graph_search answers
+ * through the graphify CLI.
+ */
+export function preorientHits(workDir: string, query: string): SearchHit[] {
+  const graphPath = join(workDir, "graphify-out", "graph.json");
+  const mb = graphTooLargeMb(graphPath);
+  if (mb !== null) {
+    console.info("[marvin.telemetry] " + JSON.stringify({ kind: "graph.preorient.skipped", reason: "graph-too-large", mb }));
+    return [];
+  }
+  return searchGraph(graphPath, query, 8);
+}
 
 export type RuntimeMode = "opus" | "advisor";
 
@@ -2840,7 +2857,7 @@ export async function runAgent(input: RunAgentInput): Promise<RunAgentResult> {
       const query = buildOrientationQuery(message);
       if (query) {
         try {
-          const hits = searchGraph(join(workDir, "graphify-out", "graph.json"), query, 8);
+          const hits = preorientHits(workDir, query);
           orientation = formatOrientation(query, hits);
           if (orientation) {
             recordAllowedTool(designCtx, "mcp__marvin-graph__graph_search", { query });

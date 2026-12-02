@@ -43,6 +43,8 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 
+import { readGraphJson } from "./read-graph";
+
 /** One AST-observed call site. The caller side is exact. */
 export interface CallSite {
   /** graphify node id of the enclosing function//method that makes the call. */
@@ -250,7 +252,7 @@ function indexFromGraph(workDir: string): CallIndex | null {
 
   let graph: { nodes?: unknown; links?: unknown };
   try {
-    graph = JSON.parse(readFileSync(file, "utf-8")) as { nodes?: unknown; links?: unknown };
+    graph = readGraphJson<{ nodes?: unknown; links?: unknown }>(file);
   } catch {
     return null;
   }
