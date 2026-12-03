@@ -21,7 +21,11 @@ vi.mock("node:fs", async (importOriginal) => {
   };
 });
 
-import { recordClaudeRateLimit, recordTurnCost, sessionCostTotals, summarizeCost } from "../src/cost-tracker";
+// vitest runs with `isolate: false`: another file may already have loaded
+// cost-tracker against the real fs, so reset the registry before importing it
+// under the counting mock above.
+vi.resetModules();
+const { recordClaudeRateLimit, recordTurnCost, sessionCostTotals, summarizeCost } = await import("../src/cost-tracker");
 
 let dataDir: string;
 const file = () => path.join(dataDir, "cost-tracker.json");

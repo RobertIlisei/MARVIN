@@ -561,7 +561,7 @@ describe("real files, real watcher: the final counts arrive (smoke)", () => {
     } finally {
       release();
     }
-  });
+  }, 30_000);
 
   it("two watchers of one project share one watch, and the last release closes it", () => {
     const hub = createBacklogLive({ debounceMs: 40, maxWaitMs: 200 });

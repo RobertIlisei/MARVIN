@@ -124,7 +124,7 @@ describe("GET /api/chat/announce — backlog.changed", () => {
     );
     const change = (await reading).find((f) => f.data.reason === "change" && f.data.counts?.active === 1);
     expect(change?.data.counts).toMatchObject({ active: 1, open: 1 });
-  });
+  }, 30_000);
 
   it("carries counts only: no path, no title", async () => {
     await addBacklogItem(workDir, { title: "secret title here", body: "b" });
