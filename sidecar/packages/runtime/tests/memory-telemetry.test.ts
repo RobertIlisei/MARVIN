@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { sampleMemory, startMemoryTelemetry } from "../src/memory-telemetry";
+import { EVENT_LOOP_STALL_MS, type EventLoopHistogram, sampleMemory, startMemoryTelemetry } from "../src/memory-telemetry";
+
+const memoryLines = (lines: Record<string, unknown>[]) => lines.filter((l) => l.kind === "process.memory");
 
 // 2026-12-03 heap OOM: the sidecar log carried no memory figure at all, so the
 // growth that ended in "Reached heap limit" had no start time and no rate.
@@ -29,10 +31,9 @@ describe("memory telemetry", () => {
     vi.useFakeTimers();
     const lines: Record<string, unknown>[] = [];
     stop = startMemoryTelemetry({ intervalMs: 1000, log: (f) => lines.push(f) });
-    expect(lines).toHaveLength(1);
+    expect(memoryLines(lines)).toHaveLength(1);
     vi.advanceTimersByTime(3000);
-    expect(lines).toHaveLength(4);
-    expect(lines.every((l) => l.kind === "process.memory")).toBe(true);
+    expect(memoryLines(lines)).toHaveLength(4);
   });
 
   it("is idempotent per process: a second start adds no second timer", () => {
@@ -41,7 +42,7 @@ describe("memory telemetry", () => {
     stop = startMemoryTelemetry({ intervalMs: 1000, log: (f) => lines.push(f) });
     startMemoryTelemetry({ intervalMs: 1000, log: (f) => lines.push(f) });
     vi.advanceTimersByTime(2000);
-    expect(lines).toHaveLength(3);
+    expect(memoryLines(lines)).toHaveLength(3);
   });
 
   it("carries the peak between lines, not only the value at the line, and resets it", () => {
@@ -60,11 +61,11 @@ describe("memory telemetry", () => {
       },
     });
     vi.advanceTimersByTime(4000);
-    expect(lines).toHaveLength(2);
-    expect(lines[1]!.heapPeakMb).toBe(900);
-    expect(lines[1]!.rssPeakMb).toBe(1800);
+    expect(memoryLines(lines)).toHaveLength(2);
+    expect(memoryLines(lines)[1]!.heapPeakMb).toBe(900);
+    expect(memoryLines(lines)[1]!.rssPeakMb).toBe(1800);
     vi.advanceTimersByTime(4000);
-    expect(lines[2]!.heapPeakMb).toBe(120);
+    expect(memoryLines(lines)[2]!.heapPeakMb).toBe(120);
   });
 
   it("stops when asked", () => {
@@ -72,6 +73,46 @@ describe("memory telemetry", () => {
     const lines: Record<string, unknown>[] = [];
     startMemoryTelemetry({ intervalMs: 1000, log: (f) => lines.push(f) })();
     vi.advanceTimersByTime(5000);
-    expect(lines).toHaveLength(1);
+    expect(memoryLines(lines)).toHaveLength(1);
+  });
+
+  // 2026-12-03 ~12:55 — a ~90 s stall with no trace in the log.
+  it("logs the event-loop delay beside every memory line, in ms, and resets the histogram", () => {
+    vi.useFakeTimers();
+    let resets = 0;
+    const hist: EventLoopHistogram = {
+      percentile: (p) => (p === 99 ? 2_500e6 : 12e6),
+      max: 90_000e6,
+      mean: 15.04e6,
+      reset: () => {
+        resets += 1;
+      },
+      enable: () => {},
+      disable: () => {},
+    };
+    const lines: Record<string, unknown>[] = [];
+    stop = startMemoryTelemetry({ intervalMs: 1000, log: (f) => lines.push(f), eventLoop: hist });
+    vi.advanceTimersByTime(1000);
+    const loop = lines.filter((l) => l.kind === "process.eventloop");
+    expect(loop).toHaveLength(2);
+    expect(loop[0]).toEqual({ kind: "process.eventloop", p50Ms: 12, p99Ms: 2500, maxMs: 90000, meanMs: 15 });
+    expect(lines.map((l) => l.kind)).toEqual(["process.memory", "process.eventloop", "process.memory", "process.eventloop"]);
+    expect(resets).toBe(2);
+  });
+
+  it("logs a stall as soon as it ends: a peak-sampler gap past its period plus the threshold", () => {
+    vi.useFakeTimers();
+    let t = 0;
+    const lines: Record<string, unknown>[] = [];
+    stop = startMemoryTelemetry({ intervalMs: 600_000, peakSampleMs: 15_000, log: (f) => lines.push(f), now: () => t });
+    const stalls = () => lines.filter((l) => l.kind === "process.eventloop.stall");
+    t += 15_000;
+    vi.advanceTimersByTime(15_000); // on time
+    t += 15_000 + EVENT_LOOP_STALL_MS - 1;
+    vi.advanceTimersByTime(15_000); // late, under the threshold
+    expect(stalls()).toHaveLength(0);
+    t += 15_000 + 90_000;
+    vi.advanceTimersByTime(15_000); // the loop was blocked for 90 s
+    expect(stalls()).toEqual([{ kind: "process.eventloop.stall", blockedMs: 90_000 }]);
   });
 });

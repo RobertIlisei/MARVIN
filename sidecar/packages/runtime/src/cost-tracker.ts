@@ -3,13 +3,13 @@
  *
  * Backed by `~/.marvin/cost-tracker.json`. We keep a per-day ledger keyed by
  * `YYYY-MM-DD` (UTC) plus a lifetime total. Each turn contributes one entry
- * (projectId, cost, tokens, timestamp). Aggregation is computed on read —
- * the file is small enough that reading and aggregating on every request
- * is cheaper than maintaining a summary file in sync.
+ * (projectId, cost, tokens, timestamp). Aggregation is computed on read,
+ * over the parsed file cached by its (mtime, size) — see `readCostFile`; the
+ * file grew to 24 MB and parsing it per request blocked the event loop.
  */
 
 import { randomUUID } from "node:crypto";
-import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 
 import { ensureDir, marvinPaths } from "./paths";
 
@@ -188,9 +188,39 @@ interface CostFileShape {
   claudeRateLimitsLatestSet?: { types: string[]; at: string };
 }
 
+// The parsed file, keyed by its (path, mtime, size). On the real install the
+// file is 24 MB (~41 MB of heap once parsed), and it was parsed again on every
+// turn end, every rate-limit event and every `/api/sessions/watch` build — a
+// synchronous block each time, on the event loop the whole sidecar shares
+// (2026-12-03 stall). A file whose (mtime, size) has not changed cannot hold
+// different entries; our own write records the new stat, so it is not
+// re-parsed either. Another writer (a second sidecar) changes the stat and is
+// picked up on the next read. Pinned on `globalThis` so a second copy of this
+// module (Next.js can load one per chunk) shares it.
+//
+// Callers get the cached object. The write paths mutate it and then write it,
+// which keeps cache and disk equal; a failed write drops the cache. A reader
+// must not mutate it.
+interface CostFileCache {
+  path: string;
+  mtimeMs: number;
+  size: number;
+  data: CostFileShape;
+}
+const COST_CACHE_KEY = "__marvinCostFileCache__";
+const costCacheSlot = globalThis as unknown as Record<string, CostFileCache | null | undefined>;
+
 function readCostFile(): CostFileShape {
   const path = marvinPaths.costTracker();
-  if (!existsSync(path)) return { entries: [] };
+  let st: { mtimeMs: number; size: number };
+  try {
+    st = statSync(path);
+  } catch {
+    costCacheSlot[COST_CACHE_KEY] = null;
+    return { entries: [] };
+  }
+  const hit = costCacheSlot[COST_CACHE_KEY];
+  if (hit && hit.path === path && hit.mtimeMs === st.mtimeMs && hit.size === st.size) return hit.data;
   let raw: string;
   try {
     raw = readFileSync(path, "utf-8");
@@ -201,8 +231,10 @@ function readCostFile(): CostFileShape {
     const parsed = JSON.parse(raw) as CostFileShape;
     if (!parsed || typeof parsed !== "object") throw new Error("not an object");
     if (!Array.isArray(parsed.entries)) parsed.entries = [];
+    costCacheSlot[COST_CACHE_KEY] = { path, mtimeMs: st.mtimeMs, size: st.size, data: parsed };
     return parsed;
   } catch {
+    costCacheSlot[COST_CACHE_KEY] = null;
     // An unreadable file used to read as empty, and the next write replaced it —
     // every entry gone, silently. Move it aside so the history survives.
     try {
@@ -219,8 +251,20 @@ function writeCostFile(data: CostFileShape): void {
   const path = marvinPaths.costTracker();
   ensureDir(path);
   const tmp = `${path}.${process.pid}.tmp`;
-  writeFileSync(tmp, JSON.stringify(data, null, 2), "utf-8");
-  renameSync(tmp, path);
+  try {
+    writeFileSync(tmp, JSON.stringify(data, null, 2), "utf-8");
+    renameSync(tmp, path);
+  } catch (err) {
+    // The caller already mutated the cached object; disk did not follow.
+    costCacheSlot[COST_CACHE_KEY] = null;
+    throw err;
+  }
+  try {
+    const st = statSync(path);
+    costCacheSlot[COST_CACHE_KEY] = { path, mtimeMs: st.mtimeMs, size: st.size, data };
+  } catch {
+    costCacheSlot[COST_CACHE_KEY] = null;
+  }
 }
 
 /** The SDK's per-model usage record — `result.modelUsage[model]`. Cumulative across a resumed session. */

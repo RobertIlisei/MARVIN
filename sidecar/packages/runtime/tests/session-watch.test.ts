@@ -306,6 +306,25 @@ describe("buildSessionWatch", () => {
     expect(legacy.lastTurn).toBeNull();
   });
 
+  // 2026-12-03 event-loop stall — metas are listed async and cached, and a
+  // long-closed one is skipped unless asked for. The row a client asks for is
+  // unchanged: same meta, same shape, on the first build and on a cached one.
+  it("a long-closed tab the client asks for still rows from its meta, cached builds return the same rows", async () => {
+    const closedAt = new Date(Date.now() - 30 * 24 * 3600 * 1000).toISOString();
+    upsertSessionMeta(projectId, "long-closed", { workDir: repo, tree: { mode: "shared" }, posture }, { closedAt, title: "old tab" });
+    upsertSessionMeta(projectId, "open-tab", { workDir: repo, tree: { mode: "shared" }, posture }, { title: "open tab" });
+    const unasked = (await buildSessionWatch({ projectId, workDir: repo })).map((r) => r.marvinSessionId);
+    expect(unasked).toEqual(["open-tab"]);
+    const first = await buildSessionWatch({ projectId, workDir: repo, sessionIds: ["long-closed"] });
+    const row = first.find((r) => r.marvinSessionId === "long-closed")!;
+    expect(row.title).toBe("old tab");
+    expect(row.posture).toEqual(posture);
+    expect(row.tree).toMatchObject({ mode: "shared", cwd: repo, present: true });
+    const again = await buildSessionWatch({ projectId, workDir: repo, sessionIds: ["long-closed"] });
+    expect(again.map((r) => ({ ...r, updatedAt: "" }))).toEqual(first.map((r) => ({ ...r, updatedAt: "" })));
+    expect(Object.keys(again[0]!).sort()).toEqual(Object.keys(first[0]!).sort());
+  });
+
   // 2026-09-30 — stale-while-revalidate: a request never waits on git once a
   // value exists. Stale serves the old value AND starts one refresh.
   it("the diff is served from cache, and a stale one refreshes in the background", async () => {

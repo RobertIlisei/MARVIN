@@ -27,7 +27,8 @@ import { readPlanState } from "./plan-state";
 import { listSessionSummaries } from "./session";
 import { getActivity, type SessionActivity } from "./session-activity";
 import {
-  listSessionMetas,
+  CLOSED_META_SKIP_MS,
+  listSessionMetasAsync,
   readSessionMeta,
   resolveSessionCwd,
   type SessionLastTurn,
@@ -454,7 +455,21 @@ export async function buildSessionWatch(input: BuildSessionWatchInput): Promise<
   const { projectId, workDir } = input;
 
   const live = new Map(listLiveTurns(projectId).map((t) => [t.marvinSessionId, t]));
-  const metas = new Map(listSessionMetas(projectId).map((m) => [m.marvinSessionId, m]));
+  // ADR-0111 — a closed tab whose branch still holds work must not fall out
+  // of sight: it is what the Ready-to-integrate section lists.
+  const readyIds = (await reconciledSessionTrees(workDir, now))
+    .filter((w) => w.state === "ready" && w.sessionId)
+    .map((w) => w.sessionId as string);
+  // Async and cached by (mtime, size): this route is polled by several
+  // clients, and a synchronous read of every meta blocked the event loop
+  // (2026-12-03). A long-closed meta is only needed when a row asks for it.
+  const metas = new Map(
+    (await listSessionMetasAsync(projectId, {
+      skipClosedOlderThanMs: CLOSED_META_SKIP_MS,
+      include: [...(input.sessionIds ?? []), ...live.keys(), ...readyIds],
+      now,
+    })).map((m) => [m.marvinSessionId, m]),
+  );
   const summaries = new Map(listSessionSummaries(projectId).map((s) => [s.sessionId, s]));
   const costs = sessionCostTotals(projectId);
 
@@ -477,11 +492,9 @@ export async function buildSessionWatch(input: BuildSessionWatchInput): Promise<
     if (ids.length >= MAX_ROWS) break;
     push(m.marvinSessionId);
   }
-  // ADR-0111 — a closed tab whose branch still holds work must not fall out
-  // of sight: it is what the Ready-to-integrate section lists.
-  for (const w of await reconciledSessionTrees(workDir, now)) {
+  for (const id of readyIds) {
     if (ids.length >= MAX_ROWS) break;
-    if (w.state === "ready" && w.sessionId) push(w.sessionId);
+    push(id);
   }
 
   const supervisorState = getSupervisorState(projectId);

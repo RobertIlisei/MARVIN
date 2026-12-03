@@ -3,14 +3,16 @@
 // round-trip, corrupt file reads as "nothing stored", create-or-merge
 // semantics, cwd resolution for both tree modes, and lane normalisation.
 
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import {
+  CLOSED_META_SKIP_MS,
   listSessionMetas,
+  listSessionMetasAsync,
   normaliseLane,
   readSessionMeta,
   resolveSessionCwd,
@@ -141,5 +143,68 @@ describe("normaliseLane", () => {
     expect(normaliseLane(["."])).toEqual(["."]);
     expect(normaliseLane("nope")).toBeNull();
     expect(normaliseLane([42, "  "])).toEqual([]);
+  });
+});
+
+// 2026-12-03 event-loop stall — the watch read every meta synchronously per
+// build (2,707 files on a real project). The async listing reads a file again
+// only when its (mtime, size) changed. Each test pins the mtime to a whole
+// second so "unchanged" is exact.
+describe("listSessionMetasAsync", () => {
+  const P = "async-proj";
+  const T = 1_800_000_000; // a fixed mtime, in seconds
+  const pin = (id: string, seconds = T) => utimesSync(sessionMetaPath(P, id), seconds, seconds);
+  const sameSizeRewrite = (id: string, title: string) => {
+    const p = sessionMetaPath(P, id);
+    const before = statSync(p).size;
+    const m = JSON.parse(readFileSync(p, "utf8")) as SessionMeta;
+    writeFileSync(p, `${JSON.stringify({ ...m, projectId: P, title }, null, 2)}\n`);
+    expect(statSync(p).size).toBe(before);
+  };
+
+  it("returns what the synchronous listing returns, in the same order", async () => {
+    for (const id of ["s1", "s2", "s3"]) writeSessionMeta({ ...meta(id), projectId: P, title: "aaaa" });
+    writeFileSync(sessionMetaPath(P, "broken"), "{ nope");
+    const sync = listSessionMetas(P);
+    expect(await listSessionMetasAsync(P)).toEqual(sync);
+    expect(sync.map((m) => m.marvinSessionId).sort()).toEqual(["s1", "s2", "s3"]);
+    expect(await listSessionMetasAsync("../etc")).toEqual([]);
+    expect(await listSessionMetasAsync("no-such-project")).toEqual([]);
+  });
+
+  it("a cache hit does not re-read: an unchanged (mtime, size) serves the cached meta", async () => {
+    pin("s1");
+    expect((await listSessionMetasAsync(P)).find((m) => m.marvinSessionId === "s1")?.title).toBe("aaaa");
+    // Same size, same mtime, different bytes: only a re-read could see "bbbb".
+    sameSizeRewrite("s1", "bbbb");
+    pin("s1");
+    expect((await listSessionMetasAsync(P)).find((m) => m.marvinSessionId === "s1")?.title).toBe("aaaa");
+  });
+
+  it("a changed file is re-read", async () => {
+    pin("s1", T + 1);
+    expect((await listSessionMetasAsync(P)).find((m) => m.marvinSessionId === "s1")?.title).toBe("bbbb");
+    // A write through the store is seen at once, whatever the clock says.
+    updateSessionMeta(P, "s2", { title: "cccc" });
+    expect((await listSessionMetasAsync(P)).find((m) => m.marvinSessionId === "s2")?.title).toBe("cccc");
+    // A deleted meta is gone from the listing.
+    rmSync(sessionMetaPath(P, "s3"));
+    expect((await listSessionMetasAsync(P)).map((m) => m.marvinSessionId).sort()).toEqual(["s1", "s2"]);
+  });
+
+  it("skips a meta closed longer ago than the window unless asked for; a reopen is seen at once", async () => {
+    const now = Date.parse("2026-12-03T12:00:00.000Z");
+    const old = new Date(now - CLOSED_META_SKIP_MS - 60_000).toISOString();
+    const recent = new Date(now - 60_000).toISOString();
+    writeSessionMeta({ ...meta("old-closed"), projectId: P, closedAt: old });
+    writeSessionMeta({ ...meta("new-closed"), projectId: P, closedAt: recent });
+    const opts = { skipClosedOlderThanMs: CLOSED_META_SKIP_MS, now };
+    const ids = async (o: Parameters<typeof listSessionMetasAsync>[1]) =>
+      (await listSessionMetasAsync(P, o)).map((m) => m.marvinSessionId).sort();
+    expect(await ids(opts)).toEqual(["new-closed", "s1", "s2"]);
+    expect(await ids({ ...opts, include: ["old-closed"] })).toEqual(["new-closed", "old-closed", "s1", "s2"]);
+    expect(await ids({})).toEqual(["new-closed", "old-closed", "s1", "s2"]);
+    updateSessionMeta(P, "old-closed", { closedAt: undefined });
+    expect(await ids(opts)).toEqual(["new-closed", "old-closed", "s1", "s2"]);
   });
 });

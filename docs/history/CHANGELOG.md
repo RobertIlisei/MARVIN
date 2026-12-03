@@ -8,6 +8,35 @@ For the live picture of what's active, deferred, or not planned, see [`docs/road
 
 ---
 
+- **2026-12-03 - Sidecar event loop: session metas and the cost file are no longer re-read per request.**
+
+  *Symptom.* ~12:55, the sidecar stopped answering `/api/health` for ~90 s and
+  recovered on its own (no crash, heap 280 of 8240 MB), with ~10 agri tabs
+  open. Nothing in the log showed it. *Cause, measured on copies of the live
+  data* (2,707 `.meta.json` files, a 24 MB `cost-tracker.json`, idle Mac
+  Studio): every `/api/sessions/watch` build, polled by several clients, read
+  every meta synchronously (67 ms warm, 225 ms cold) and re-parsed the cost
+  file (36 ms), blocking the loop 173 ms per warm build; every turn end and
+  every rate-limit event parsed and rewrote the cost file (~86 ms blocked
+  each). Under ~10 busy tabs these stack. *Changes.* The watch lists metas
+  through `listSessionMetasAsync`: async readdir / stat / read, cached by
+  (mtime, size) so an unchanged file is never read again (the ADR-0072
+  pattern), and a meta closed more than 7 days ago is skipped unless the
+  request asks for it (open ids, live turns, ready worktrees); a write through
+  `writeSessionMeta` evicts its entry. `readCostFile` serves the parsed file
+  from a cache keyed by (path, mtime, size), and its own write records the new
+  stat, so neither writes nor reads re-parse; another writer changes the stat
+  and is re-read. A `process.eventloop` line (p50 / p99 / max / mean delay)
+  now sits beside every `process.memory` line, and a `process.eventloop.stall`
+  line is logged as soon as a stall of 5 s or more ends. *After, same data.*
+  Meta listing 67 -> ~4 ms of loop block (12 ms wall); cost totals 36 -> 2 ms;
+  turn end and rate-limit event ~86 -> ~50 ms (the 24 MB pretty-printed write
+  itself, unchanged); warm watch build 173 -> 27-67 ms (the rest is mostly the
+  synchronous session-summaries scan, ~21 ms, not changed here).
+  *Verification.* `runtime/tests/cost-file-cache.test.ts`,
+  `runtime/tests/session-meta.test.ts`, `runtime/tests/session-watch.test.ts`,
+  `runtime/tests/memory-telemetry.test.ts`.
+
 - **2026-12-03 - Sidecar heap: 8 GB ceiling, a memory line every 10 minutes, and a log that survives the crash.**
 
   *Symptom.* 04:50, "Reached heap limit" again, after the graph fix above: the

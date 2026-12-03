@@ -18,7 +18,8 @@
  * by project (see the research note under docs/research, 2026-09-09).
  */
 
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { readdir, readFile, stat } from "node:fs/promises";
 import { dirname, join, posix } from "node:path";
 
 import { marvinPaths } from "./paths";
@@ -242,7 +243,16 @@ export function readSessionMeta(projectId: string, sessionId: string): SessionMe
   const p = sessionMetaPath(projectId, sessionId);
   if (!existsSync(p)) return null;
   try {
-    const parsed = JSON.parse(readFileSync(p, "utf8")) as Partial<SessionMeta>;
+    return parseSessionMeta(readFileSync(p, "utf8"));
+  } catch {
+    return null;
+  }
+}
+
+/** The one validation every reader applies; null for anything that is not a v1 meta. */
+function parseSessionMeta(raw: string): SessionMeta | null {
+  try {
+    const parsed = JSON.parse(raw) as Partial<SessionMeta>;
     if (!parsed || typeof parsed !== "object" || parsed.version !== 1) return null;
     if (!parsed.tree || !parsed.posture || typeof parsed.workDir !== "string") return null;
     return parsed as SessionMeta;
@@ -274,6 +284,9 @@ export function writeSessionMeta(meta: SessionMeta): WriteSessionMetaResult {
     const tmp = `${p}.tmp`;
     writeFileSync(tmp, `${serialized}\n`, "utf8");
     renameSync(tmp, p);
+    // The async listing may skip stat-ing a long-closed meta; a write in this
+    // process (a reopen clears `closedAt`) must never be hidden behind that.
+    metaCache().delete(p);
     return { ok: true };
   } catch (err) {
     return { ok: false, error: String((err as Error)?.message ?? err) };
@@ -334,6 +347,119 @@ export function listSessionMetas(projectId: string): SessionMeta[] {
     if (meta) out.push(meta);
   }
   return out;
+}
+
+// ── Async, cached listing for the watch (2026-12-03 event-loop stall) ──
+//
+// `GET /api/sessions/watch` is polled by several clients, and each build read
+// every `.meta.json` of the project synchronously — 2,707 files on the real
+// agri-saas project, all on the event loop, per build per client. With ~10
+// tabs the sidecar stopped answering `/api/health` for ~90 s. Same remedy as
+// the session list's summaries (ADR-0072): a file whose (mtime, size) has not
+// changed cannot hold a different meta, so it is never read again; and the
+// reads that remain are async, so they never block the loop.
+//
+// The cache is pinned on `globalThis`: Next.js can load this module twice
+// (instrumentation and a route chunk), and the write path's eviction below
+// must reach the copy the watch reads.
+
+interface CachedMeta {
+  mtimeMs: number;
+  size: number;
+  meta: SessionMeta | null;
+}
+
+const META_CACHE_KEY = "__marvinSessionMetaCache__";
+function metaCache(): Map<string, CachedMeta> {
+  const g = globalThis as unknown as Record<string, Map<string, CachedMeta> | undefined>;
+  g[META_CACHE_KEY] ??= new Map();
+  return g[META_CACHE_KEY];
+}
+
+/** Closed sessions older than this are left out of the watch's listing unless asked for. */
+export const CLOSED_META_SKIP_MS = 7 * 24 * 3600 * 1000;
+
+const META_READ_CONCURRENCY = 64;
+
+export interface ListSessionMetasAsyncOptions {
+  /**
+   * A meta already known to be closed longer ago than this is neither
+   * stat-ed, read nor returned — unless its id is in `include`. Unset: every
+   * meta is returned, exactly like `listSessionMetas`.
+   */
+  skipClosedOlderThanMs?: number | undefined;
+  /** Session ids always checked and returned (when a valid meta exists). */
+  include?: Iterable<string> | undefined;
+  now?: number | undefined;
+}
+
+function closedLongAgo(meta: SessionMeta | null, now: number, ms: number): boolean {
+  if (!meta?.closedAt) return false;
+  const at = Date.parse(meta.closedAt);
+  return Number.isFinite(at) && now - at > ms;
+}
+
+/**
+ * `listSessionMetas` without blocking the event loop: directory listing, stat
+ * and read are async, and a file is re-read only when its (mtime, size)
+ * changed. Same validation, same readdir order. The returned metas are shared
+ * with the cache: callers must not mutate them.
+ */
+export async function listSessionMetasAsync(projectId: string, opts: ListSessionMetasAsyncOptions = {}): Promise<SessionMeta[]> {
+  if (!isSafeId(projectId)) return [];
+  const dir = marvinPaths.sessionsDir(projectId);
+  let names: string[];
+  try {
+    names = await readdir(dir);
+  } catch {
+    return [];
+  }
+  const cache = metaCache();
+  const now = opts.now ?? Date.now();
+  const include = new Set(opts.include ?? []);
+  const skipMs = opts.skipClosedOlderThanMs;
+  const files = names.filter((n) => n.endsWith(".meta.json"));
+  const present = new Set(files.map((n) => join(dir, n)));
+  const out: Array<SessionMeta | null> = new Array(files.length).fill(null);
+
+  const one = async (i: number): Promise<void> => {
+    const name = files[i]!;
+    const sessionId = name.slice(0, -".meta.json".length);
+    if (!isSafeId(sessionId)) return;
+    const p = join(dir, name);
+    const hit = cache.get(p);
+    if (hit && skipMs !== undefined && !include.has(sessionId) && closedLongAgo(hit.meta, now, skipMs)) return;
+    let st: { mtimeMs: number; size: number };
+    try {
+      st = await stat(p);
+    } catch {
+      cache.delete(p);
+      return;
+    }
+    if (hit && hit.mtimeMs === st.mtimeMs && hit.size === st.size) {
+      out[i] = hit.meta;
+      return;
+    }
+    let meta: SessionMeta | null = null;
+    try {
+      meta = parseSessionMeta(await readFile(p, "utf8"));
+    } catch {
+      meta = null; // vanished between stat and read: same as "no meta"
+    }
+    cache.set(p, { mtimeMs: st.mtimeMs, size: st.size, meta });
+    out[i] = skipMs !== undefined && !include.has(sessionId) && closedLongAgo(meta, now, skipMs) ? null : meta;
+  };
+
+  let next = 0;
+  const worker = async () => {
+    while (next < files.length) await one(next++);
+  };
+  await Promise.all(Array.from({ length: Math.min(META_READ_CONCURRENCY, files.length) }, worker));
+
+  // A deleted meta must not linger in the cache.
+  const prefix = join(dir, "/");
+  for (const key of cache.keys()) if (key.startsWith(prefix) && !present.has(key)) cache.delete(key);
+  return out.filter((m): m is SessionMeta => m !== null);
 }
 
 /** The cwd a session's turns should run in, and whether it is on disk. */
