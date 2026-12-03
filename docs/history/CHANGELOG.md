@@ -8,6 +8,16 @@ For the live picture of what's active, deferred, or not planned, see [`docs/road
 
 ---
 
+- **2026-12-03 — v1.1.5: the backlog watcher follows a recreated directory (v1.1.4 was tagged but never released).**
+
+  *Symptom.* The v1.1.4 release run failed its test gate on CI twice, both times in `backlog-live.test.ts` "a directory removed and recreated is followed": the count reached `active: 1` and the next write to the new directory was never seen. Tag `v1.1.4` stayed without a release and was left where it is.
+
+  *Cause, measured.* In a Linux container (`node:22`) a directory removed and recreated gets the SAME inode number, and the old `fs.watch` receives no events from the new one (`ino same: true, events on new dir: 0`). The health check in `backlog-live.ts` compared inode numbers only, so it never re-attached. macOS does not reuse the number, which is why it passed locally. The test failed in a Linux container before the fix and passes after it.
+
+  *Fix.* The directory's identity is `ino:birthtimeMs`, and an event naming the watched directory itself (inotify's report of its removal) re-arms the watch at once and recounts. Two other tests got the 30 s timeout and the cost-file-cache test resets the module registry before its fs mock (`isolate: false`).
+
+  *Verification.* Full `vitest run` in a Linux container: 215 files, 3310 passed. On the Mac, under a load average above 40, the two real-watcher tests flake in the full run with or without the fix and pass alone.
+
 - **2026-12-03 — v1.1.4: the sidecar stays up under a large project.**
 
   *Symptom.* On the owner's real project the sidecar ran out of memory and the app lost its backend: a multi-hundred-MB `graph.json` was `JSON.parse`d in the sidecar heap, up to nine graph refreshes ran at once, and the session list and cost file were re-read on every poll.

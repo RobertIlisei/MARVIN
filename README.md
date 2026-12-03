@@ -57,7 +57,7 @@ The Swift app talks to the sidecar over `localhost:3030`. In a brew install the 
 ## Install
 
 > **Releases.** Homebrew installs the latest tagged release (currently
-> **v1.1.4**). `main` and `development` are fast-forwarded together at each
+> **v1.1.5**). `main` and `development` are fast-forwarded together at each
 > release; `development` is where in-progress changes land between them. To
 > build from source on either branch, `git checkout <branch>` then
 > `bin/marvin install-macos-app`.
@@ -387,6 +387,8 @@ docs/
 ---
 
 ## Status
+
+**v1.1.5 (v1.1.4 was tagged but never released)** — v1.1.4's release gate failed on a real Linux bug in the backlog watcher, so the sidecar fixes below ship as v1.1.5 with that bug fixed: Linux reuses a freed inode number at once, so a `.marvin/backlog` removed and recreated (a branch checkout) kept a dead watch and the live count stopped following it. The watcher now identifies the directory by inode and birth time and re-arms when inotify reports the directory's own removal.
 
 **v1.1.4 — the sidecar stays up under a large project.** A real project with thousands of tabs-worth of history took the sidecar down on memory. Graph refreshes run under one machine-wide cap with a free-memory guard, and a huge `graph.json` is never `JSON.parse`d in the sidecar heap (a bounded in-process read, larger graphs go through the graphify CLI). The sidecar heap ceiling is 8 GB, the memory line carries heap and RSS peaks sampled every 15 s, the crash log survives restarts, and the event loop reports its lag. The session list and the cost file are cached (async, keyed on mtime and size) so a poll no longer re-reads them. The open-item backlog cap is 700. Also in this line since v1.1.3: the project backlog derives *done* from a `Fixes-Backlog:` trailer reachable from the base branch and pages closed items ([ADR-0044](./docs/decisions/0044-project-backlog.md) amendment), a per-project strict mode for the skills gates and a wakeup-turn close check ([ADR-0138](./docs/decisions/0138-skills-a-brief-names-are-recorded-and-checked-at-the-close.md) addenda), the supervisor's pull from the ready backlog is decided ([ADR-0139](./docs/decisions/0139-supervisor-pull-from-ready-backlog.md)), editor tabs keep a width range, a saved `mergedInto` no longer survives a reconcile, and the Superpowers skill ports are refreshed to v7.0.2.
 

@@ -190,7 +190,7 @@ interface Slot {
   dirty: boolean;
   watchRefs: number;
   watcher: WatchHandle | null;
-  watchedIno: number | null;
+  watchedIno: number | string | null;
   health: ReturnType<typeof setInterval> | null;
   /** The signature of the directory the last flush found; the revision moves only when this does. */
   lastSignature: string | null;
@@ -214,7 +214,7 @@ export interface BacklogLiveOptions {
   /** Tests: stand in for `fs.watch`. `onEvent` gets the file name (null if unknown); `onError` means the watch died. Null: could not watch. */
   watcher?: (dir: string, onEvent: (name: string | null) => void, onError: () => void) => WatchHandle | null;
   /** Tests: the directory's inode, or null when it is not a real directory (a symlink is never followed). */
-  inode?: (dir: string) => number | null;
+  inode?: (dir: string) => number | string | null;
 }
 
 function realWatcher(dir: string, onEvent: (name: string | null) => void, onError: () => void): WatchHandle | null {
@@ -227,10 +227,14 @@ function realWatcher(dir: string, onEvent: (name: string | null) => void, onErro
   }
 }
 
-function realInode(dir: string): number | null {
+// The identity of the directory, not only its inode number: Linux file systems
+// reuse a freed inode number at once, so a directory removed and recreated
+// can come back with the same one and the health check would think nothing
+// changed. The birth time tells the two apart.
+function realInode(dir: string): number | string | null {
   try {
     const st = lstatSync(dir); // lstat: a symlinked directory is not a directory here
-    return st.isDirectory() ? st.ino : null;
+    return st.isDirectory() ? `${st.ino}:${st.birthtimeMs}` : null;
   } catch {
     return null;
   }
@@ -348,6 +352,15 @@ export function createBacklogLive(opts: BacklogLiveOptions = {}): BacklogLive {
     const w = makeWatcher(
       dir,
       (name) => {
+        // inotify reports the watched directory's own removal under its own
+        // name. The inode may have been reused (same number, same timestamp
+        // tick), so the health check could not tell: put a new watch on now.
+        if (name === "backlog") {
+          detach(slot);
+          attach(key, slot);
+          noteWrite(key);
+          return;
+        }
         if (name && !name.endsWith(".md")) return;
         noteWrite(key);
       },

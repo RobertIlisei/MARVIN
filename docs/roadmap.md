@@ -156,6 +156,8 @@ What's in flight, what's deferred, and what MARVIN deliberately won't do. The ch
 
 ## Current version
 
+**v1.1.5** (2026-12-03) — v1.1.4 was tagged but never released: its release gate failed on a Linux-only bug in the backlog watcher (a removed and recreated `.marvin/backlog` came back with the same inode number and kept a dead watch). Fixed; everything in v1.1.4 ships here.
+
 **v1.1.4** (2026-12-03) — the sidecar stays up under a large project. A real project with thousands of tabs-worth of history took the sidecar down on memory. Graph refreshes run under one machine-wide cap with a free-memory guard, and a huge `graph.json` is never `JSON.parse`d in the sidecar heap (a bounded in-process read, larger graphs go through the graphify CLI). The sidecar heap ceiling is 8 GB, the memory line carries heap and RSS peaks sampled every 15 s, the crash log survives restarts, and the event loop reports its lag. The session list and the cost file are cached (async, keyed on mtime and size) so a poll no longer re-reads them. The open-item backlog cap is 700. Also in this line since v1.1.3: the project backlog derives *done* from a `Fixes-Backlog:` trailer reachable from the base branch and pages closed items ([ADR-0044](./decisions/0044-project-backlog.md) amendment), a per-project strict mode for the skills gates and a wakeup-turn close check ([ADR-0138](./decisions/0138-skills-a-brief-names-are-recorded-and-checked-at-the-close.md) addenda), the supervisor's pull from the ready backlog is decided ([ADR-0139](./decisions/0139-supervisor-pull-from-ready-backlog.md)), editor tabs keep a width range, a saved `mergedInto` no longer survives a reconcile, and the Superpowers skill ports are refreshed to v7.0.2.
 
 **v1.1.3** (2026-11-25) — supervising fourteen tabs from inside the app, from a two-round UX review. The fleet view is truthful: the sidecar sends an honest wait clock and a restart mark, waiting tabs read as waiting, the status bar and the Sessions badge count what needs a person, `Go > Next Tab That Needs Me` walks the queue, and a finished-unreviewed tab keeps its own group. Tab notifications are named, the chat has one status strip, and the empty work area goes to the chat. Panes follow one written standard (`docs/design/pane-standard.md`) with a kit and guard tests; Skills, Plugins, Practice, Sessions, the Project Backlog window and Plans are on it, and Source Control has two scopes and names every destructive target. The skills a brief names are recorded and checked at the close (ADR-0138). The idle brain stays at 30 fps and the chat state dot no longer slides.
@@ -325,6 +327,10 @@ switch has no known cause, only new telemetry that will name it next time.
 ## Recent milestones
 
 The high-water marks. Diagnostic detail per release in the [changelog](./history/CHANGELOG.md).
+
+### 2026-12-03 — v1.1.5: the backlog watcher follows a recreated directory on Linux
+
+_Shipped. v1.1.4 was tagged but never released (release gate red); v1.1.5 carries its content plus the watcher fix. Detail in the changelog._
 
 ### 2026-12-03 — v1.1.4: the sidecar stays up under a large project
 

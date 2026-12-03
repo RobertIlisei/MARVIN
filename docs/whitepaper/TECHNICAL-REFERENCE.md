@@ -2,7 +2,7 @@
 
 *The exhaustive companion to the [white paper](./WHITEPAPER.md): every
 subsystem, its logic, the decision record behind it, and pointers into the
-code. Written for contributors and deep evaluators. Covers v1.1.4
+code. Written for contributors and deep evaluators. Covers v1.1.5
 (2026-12-03). Where this document and the repository disagree, the
 repository wins.*
 
@@ -1308,5 +1308,5 @@ repo:
 ---
 
 *Compiled against the 2026-07-02 full feature inventory (51 ADRs,
-v0.1.55) and brought forward to v1.1.4 (139 ADRs, 2026-12-03). Corrections welcome — the ADRs are the authoritative record,
+v0.1.55) and brought forward to v1.1.5 (139 ADRs, 2026-12-03). Corrections welcome — the ADRs are the authoritative record,
 and this document cites them everywhere it can.*
