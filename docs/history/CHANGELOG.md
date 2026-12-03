@@ -26,7 +26,10 @@ For the live picture of what's active, deferred, or not planned, see [`docs/road
   restart wiped V8's own "Last few GCs" / JS stack trace. *Changes.* The
   bundled sidecar runs with `--max-old-space-size=8192` (headroom, not a fix);
   `instrumentation.ts` logs `{"kind":"process.memory", rssMb, heapUsedMb,
-  heapLimitMb, heapShare, externalMb, ...}` at boot and every 10 minutes; the
+  heapLimitMb, heapShare, externalMb, heapPeakMb, rssPeakMb, ...}` at boot and
+  every 10 minutes, the peaks sampled every 15 s (the live sidecar's RSS swung
+  0.2 -> 1.4 -> 0.4 GB minute to minute after the restart, so a snapshot alone
+  would alias the spikes that can stack into an OOM); the
   log is created only when missing (rotation at 10 MB unchanged); the resume-id
   cache in `session.ts` is an LRU of 512 (it had no eviction; small entries, so
   hygiene, not the cause). *Verification.* `runtime/tests/memory-telemetry.test.ts`,

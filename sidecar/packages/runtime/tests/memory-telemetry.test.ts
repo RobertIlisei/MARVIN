@@ -44,6 +44,29 @@ describe("memory telemetry", () => {
     expect(lines).toHaveLength(3);
   });
 
+  it("carries the peak between lines, not only the value at the line, and resets it", () => {
+    vi.useFakeTimers();
+    const MB = 1024 * 1024;
+    const heaps = [100, 900, 200, 150, 120]; // a spike between two lines
+    let i = 0;
+    const lines: Record<string, unknown>[] = [];
+    stop = startMemoryTelemetry({
+      intervalMs: 4000,
+      peakSampleMs: 1000,
+      log: (f) => lines.push(f),
+      readUsage: () => {
+        const h = heaps[Math.min(i++, heaps.length - 1)]! * MB;
+        return { heapUsed: h, rss: h * 2 };
+      },
+    });
+    vi.advanceTimersByTime(4000);
+    expect(lines).toHaveLength(2);
+    expect(lines[1]!.heapPeakMb).toBe(900);
+    expect(lines[1]!.rssPeakMb).toBe(1800);
+    vi.advanceTimersByTime(4000);
+    expect(lines[2]!.heapPeakMb).toBe(120);
+  });
+
   it("stops when asked", () => {
     vi.useFakeTimers();
     const lines: Record<string, unknown>[] = [];

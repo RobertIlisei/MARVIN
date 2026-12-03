@@ -52,35 +52,62 @@ export function sampleMemory(): MemorySample {
   };
 }
 
+/**
+ * Peaks between lines. Measured on the live sidecar right after the 04:50
+ * restart: RSS swung 0.2 -> 1.4 GB -> 0.4 GB from one minute to the next, so a
+ * 10-minute snapshot alone would alias the spikes that can stack into an OOM.
+ */
+export const MEMORY_PEAK_SAMPLE_MS = 15_000;
+
 const KEY = "__marvinMemoryTelemetry__";
-const g = globalThis as unknown as Record<string, ReturnType<typeof setInterval> | undefined>;
+const g = globalThis as unknown as Record<string, Array<ReturnType<typeof setInterval>> | undefined>;
 
 /**
- * Start the periodic line (one now, then every `intervalMs`). Idempotent per
- * process. Returns a stop function. The timer is unref'd: it never keeps the
- * process alive on its own.
+ * Start the periodic line (one now, then every `intervalMs`), carrying the
+ * heap and RSS peaks sampled every `peakSampleMs` since the previous line.
+ * Idempotent per process. Returns a stop function. The timers are unref'd:
+ * they never keep the process alive on their own.
  */
 export function startMemoryTelemetry(options: {
   intervalMs?: number;
+  peakSampleMs?: number;
   log?: (fields: Record<string, unknown>) => void;
+  /** Test seam: what a peak sample reads. */
+  readUsage?: () => { heapUsed: number; rss: number };
 } = {}): () => void {
   const stop = () => {
-    const t = g[KEY];
-    if (t) clearInterval(t);
+    for (const t of g[KEY] ?? []) clearInterval(t);
     g[KEY] = undefined;
   };
   if (g[KEY]) return stop;
   const log = options.log ?? logTelemetry;
-  const tick = () => {
+  const read = options.readUsage ?? (() => process.memoryUsage());
+  let peakHeap = 0;
+  let peakRss = 0;
+  const samplePeak = () => {
     try {
-      log({ ...sampleMemory() });
+      const u = read();
+      peakHeap = Math.max(peakHeap, u.heapUsed);
+      peakRss = Math.max(peakRss, u.rss);
     } catch {
       /* telemetry must never throw */
     }
   };
+  const tick = () => {
+    try {
+      samplePeak();
+      log({ ...sampleMemory(), heapPeakMb: mb(peakHeap), rssPeakMb: mb(peakRss) });
+    } catch {
+      /* telemetry must never throw */
+    }
+    peakHeap = 0;
+    peakRss = 0;
+  };
   tick();
-  const timer = setInterval(tick, options.intervalMs ?? MEMORY_TELEMETRY_INTERVAL_MS);
-  timer.unref?.();
-  g[KEY] = timer;
+  const line = setInterval(tick, options.intervalMs ?? MEMORY_TELEMETRY_INTERVAL_MS);
+  const peaks = setInterval(samplePeak, options.peakSampleMs ?? MEMORY_PEAK_SAMPLE_MS);
+  line.unref?.();
+  peaks.unref?.();
+  g[KEY] = [line, peaks];
   return stop;
 }
