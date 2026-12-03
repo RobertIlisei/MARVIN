@@ -62,8 +62,9 @@ export function bodyLimitError(body: string, id?: string): string | null {
  *  auto-parking in a loop, not to force curation on the user.
  *  Raised 200 → 500 (2026-11-18): the same project sat at 200 with every item
  *  groomed twice in two days, and three grooming sessions had to write 88 real
- *  follow-ups as notes on other items because `backlog_add` refused them. */
-export const MAX_OPEN_ITEMS = 500;
+ *  follow-ups as notes on other items because `backlog_add` refused them.
+ *  Raised 500 → 700 (2026-12-01, owner request). */
+export const MAX_OPEN_ITEMS = 700;
 
 // `provisional` (ADR-0047) is the pre-`open` stage: an item auto-captured the
 // moment it was noticed in flight, awaiting the user's keep (→ open) / dismiss
