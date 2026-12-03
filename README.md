@@ -57,7 +57,7 @@ The Swift app talks to the sidecar over `localhost:3030`. In a brew install the 
 ## Install
 
 > **Releases.** Homebrew installs the latest tagged release (currently
-> **v1.1.3**). `main` and `development` are fast-forwarded together at each
+> **v1.1.4**). `main` and `development` are fast-forwarded together at each
 > release; `development` is where in-progress changes land between them. To
 > build from source on either branch, `git checkout <branch>` then
 > `bin/marvin install-macos-app`.
@@ -387,6 +387,8 @@ docs/
 ---
 
 ## Status
+
+**v1.1.4 — the sidecar stays up under a large project.** A real project with thousands of tabs-worth of history took the sidecar down on memory. Graph refreshes run under one machine-wide cap with a free-memory guard, and a huge `graph.json` is never `JSON.parse`d in the sidecar heap (a bounded in-process read, larger graphs go through the graphify CLI). The sidecar heap ceiling is 8 GB, the memory line carries heap and RSS peaks sampled every 15 s, the crash log survives restarts, and the event loop reports its lag. The session list and the cost file are cached (async, keyed on mtime and size) so a poll no longer re-reads them. The open-item backlog cap is 700. Also in this line since v1.1.3: the project backlog derives *done* from a `Fixes-Backlog:` trailer reachable from the base branch and pages closed items ([ADR-0044](./docs/decisions/0044-project-backlog.md) amendment), a per-project strict mode for the skills gates and a wakeup-turn close check ([ADR-0138](./docs/decisions/0138-skills-a-brief-names-are-recorded-and-checked-at-the-close.md) addenda), the supervisor's pull from the ready backlog is decided ([ADR-0139](./docs/decisions/0139-supervisor-pull-from-ready-backlog.md)), editor tabs keep a width range, a saved `mergedInto` no longer survives a reconcile, and the Superpowers skill ports are refreshed to v7.0.2.
 
 **v1.1.3 — supervising fourteen tabs from inside the app.** A two-round UX review of MARVIN with fourteen tabs open drove 58 commits. The fleet view now tells the truth: the sidecar sends an honest wait clock and a restart mark, so a tab that waits on its own job reads as waiting (clock in the tab strip, amber from 15 minutes), the status bar says how many tabs are working, waiting or need you, the Sessions rail icon carries a badge for what needs a person, a finished tab keeps its own group until you have looked at it, and **Go > Next Tab That Needs Me** (⌥⌘]) walks the queue. Tab notifications are named, a confirm names its tab and branch, the chat has one collapsible status strip and takes the empty middle of the window. Panes follow one written standard ([`docs/design/pane-standard.md`](./docs/design/pane-standard.md)) with a kit and guard tests; Skills, Plugins, Practice, Sessions, the Project Backlog window (search, groups, status filter) and Plans are on it, and Source Control works in two scopes (this tab's tree, the project) with a change tree and a confirmation that names every destructive target. The skills a brief names are recorded and checked at the scope-met close ([ADR-0138](./docs/decisions/0138-skills-a-brief-names-are-recorded-and-checked-at-the-close.md)). The idle brain stays at 30 fps and the chat state dot no longer slides over its neighbours.
 

@@ -8,6 +8,16 @@ For the live picture of what's active, deferred, or not planned, see [`docs/road
 
 ---
 
+- **2026-12-03 — v1.1.4: the sidecar stays up under a large project.**
+
+  *Symptom.* On the owner's real project the sidecar ran out of memory and the app lost its backend: a multi-hundred-MB `graph.json` was `JSON.parse`d in the sidecar heap, up to nine graph refreshes ran at once, and the session list and cost file were re-read on every poll.
+
+  *Fix.* One machine-wide cap and a free-memory guard for graph refreshes (ADR-0041 addendum); a graph above `MARVIN_GRAPH_INPROC_MAX_MB` (default 64) is never parsed in the sidecar heap; an 8 GB heap ceiling, a memory line with heap and RSS peaks every 15 s, a crash log kept across restarts and event-loop lag lines (entry below); session metas and the cost file read async and cached on mtime and size. Backlog open-item cap 500 to 700 (ADR-0044 addendum).
+
+  *Also in the line.* Backlog done derived from a `Fixes-Backlog:` trailer, closed items paged; skills-gate strict mode and wakeup-turn close check (ADR-0138 addenda); ADR-0139 accepted; editor tab widths; stale `mergedInto` fix (ADR-0103 amendment); Superpowers ports refreshed to v7.0.2; SwiftTerm pinned to 1.20.0.
+
+  *Verification.* `pnpm typecheck --force` clean (three test files had `NODE_ENV` TS2741 errors that CI would have refused, fixed); full `vitest run` green apart from four load-sensitive tests that pass alone; one test with hard-coded 2026-12 dates went stale on the day and now derives its dates from the clock.
+
 - **2026-12-03 - Sidecar event loop: session metas and the cost file are no longer re-read per request.**
 
   *Symptom.* ~12:55, the sidecar stopped answering `/api/health` for ~90 s and

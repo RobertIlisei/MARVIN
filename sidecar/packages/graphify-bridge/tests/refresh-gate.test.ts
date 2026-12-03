@@ -31,7 +31,7 @@ let logs: string[];
 
 beforeEach(() => {
   clock = 1_000_000;
-  env = {};
+  env = {} as NodeJS.ProcessEnv;
   free = 80;
   logs = [];
   configureGraphRefreshGate({ now: () => clock, env: () => env, readFreePct: async () => free, log: (l) => logs.push(l) });
@@ -174,12 +174,12 @@ describe("memory guard", () => {
 
 describe("env validation", () => {
   it("accepts only integers in range", () => {
-    expect(graphRefreshMax({})).toBe(1);
-    expect(graphRefreshMax({ MARVIN_GRAPH_REFRESH_MAX: "3" })).toBe(3);
-    for (const bad of ["0", "5", "-1", "2.5", "two", "", "1e1"]) expect(graphRefreshMax({ MARVIN_GRAPH_REFRESH_MAX: bad })).toBe(1);
-    expect(graphRefreshMinFreePct({})).toBe(30);
-    expect(graphRefreshMinFreePct({ MARVIN_GRAPH_REFRESH_MIN_FREE_PCT: "5" })).toBe(5);
-    expect(graphRefreshMinFreePct({ MARVIN_GRAPH_REFRESH_MIN_FREE_PCT: "90" })).toBe(90);
-    for (const bad of ["4", "91", "x", "30.5"]) expect(graphRefreshMinFreePct({ MARVIN_GRAPH_REFRESH_MIN_FREE_PCT: bad })).toBe(30);
+    expect(graphRefreshMax({} as unknown as NodeJS.ProcessEnv)).toBe(1);
+    expect(graphRefreshMax({ MARVIN_GRAPH_REFRESH_MAX: "3" } as unknown as NodeJS.ProcessEnv)).toBe(3);
+    for (const bad of ["0", "5", "-1", "2.5", "two", "", "1e1"]) expect(graphRefreshMax({ MARVIN_GRAPH_REFRESH_MAX: bad } as unknown as NodeJS.ProcessEnv)).toBe(1);
+    expect(graphRefreshMinFreePct({} as unknown as NodeJS.ProcessEnv)).toBe(30);
+    expect(graphRefreshMinFreePct({ MARVIN_GRAPH_REFRESH_MIN_FREE_PCT: "5" } as unknown as NodeJS.ProcessEnv)).toBe(5);
+    expect(graphRefreshMinFreePct({ MARVIN_GRAPH_REFRESH_MIN_FREE_PCT: "90" } as unknown as NodeJS.ProcessEnv)).toBe(90);
+    for (const bad of ["4", "91", "x", "30.5"]) expect(graphRefreshMinFreePct({ MARVIN_GRAPH_REFRESH_MIN_FREE_PCT: bad } as unknown as NodeJS.ProcessEnv)).toBe(30);
   });
 });

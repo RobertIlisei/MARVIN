@@ -499,9 +499,10 @@ describe("the run and the day-two diff (ADR-0105 §2)", () => {
     expect(f.baseline?.rate).toBeGreaterThan(0.5);
     const fixedAt = Date.parse(f.fixedAt!);
     const later = fixedAt + 60 * 86_400_000; // past windowDays: everything before the fix is gone
-    for (let i = 1; i <= 20; i++) files.set(`late-good-${i}`, { raw: goodSession("2026-12-01"), mtime: later + i * 1000 });
-    files.set("late-bad-1", { raw: badSession("2026-12-02"), mtime: later + 30_000 });
-    files.set("late-bad-2", { raw: badSession("2026-12-03"), mtime: later + 31_000 });
+    const laterDay = new Date(later).toISOString().slice(0, 10); // inside the window of the run below, whatever today is
+    for (let i = 1; i <= 20; i++) files.set(`late-good-${i}`, { raw: goodSession(laterDay), mtime: later + i * 1000 });
+    files.set("late-bad-1", { raw: badSession(laterDay), mtime: later + 30_000 });
+    files.set("late-bad-2", { raw: badSession(laterDay), mtime: later + 31_000 });
     runPractice(projectId, { ...seams, now: later + 60_000 });
     f = readLedger(projectId).findings["ship.unreviewed"]!;
     expect(f.recurrenceAfter).toBe(2);

@@ -60,12 +60,12 @@ afterEach(() => {
 
 describe("MARVIN_GRAPH_INPROC_MAX_MB", () => {
   it("defaults to 64 and rejects garbage / out-of-range values", () => {
-    expect(graphInprocMaxMb({})).toBe(64);
+    expect(graphInprocMaxMb({} as unknown as NodeJS.ProcessEnv)).toBe(64);
     for (const bad of ["", "abc", "7", "1025", "-5", "12.5", "0x20", "1e3"]) {
-      expect(graphInprocMaxMb({ MARVIN_GRAPH_INPROC_MAX_MB: bad })).toBe(64);
+      expect(graphInprocMaxMb({ MARVIN_GRAPH_INPROC_MAX_MB: bad } as unknown as NodeJS.ProcessEnv)).toBe(64);
     }
-    expect(graphInprocMaxMb({ MARVIN_GRAPH_INPROC_MAX_MB: "8" })).toBe(8);
-    expect(graphInprocMaxMb({ MARVIN_GRAPH_INPROC_MAX_MB: "1024" })).toBe(1024);
+    expect(graphInprocMaxMb({ MARVIN_GRAPH_INPROC_MAX_MB: "8" } as unknown as NodeJS.ProcessEnv)).toBe(8);
+    expect(graphInprocMaxMb({ MARVIN_GRAPH_INPROC_MAX_MB: "1024" } as unknown as NodeJS.ProcessEnv)).toBe(1024);
   });
 });
 
