@@ -459,13 +459,39 @@ const sdkSessionIdCache = new Map<string, string>();
 const cacheKey = (projectId: string, marvinSessionId: string) =>
   `${projectId}::${marvinSessionId}`;
 
+/**
+ * LRU bound on the cache above. It had none: every session resumed in the
+ * process kept its entry for the process's life (2026-12-03 heap audit; a real
+ * project has 5,000+ sessions). Entries are small, so this is hygiene rather
+ * than the OOM's cause; an evicted session pays one transcript scan again.
+ */
+export const SDK_SESSION_ID_CACHE_MAX = 512;
+
+function cacheSdkSessionId(key: string, sdkSessionId: string): void {
+  sdkSessionIdCache.delete(key);
+  sdkSessionIdCache.set(key, sdkSessionId);
+  while (sdkSessionIdCache.size > SDK_SESSION_ID_CACHE_MAX) {
+    const oldest = sdkSessionIdCache.keys().next().value;
+    if (oldest === undefined) break;
+    sdkSessionIdCache.delete(oldest);
+  }
+}
+
+/** Test seam. */
+export function __sdkSessionIdCacheSizeForTests(): number {
+  return sdkSessionIdCache.size;
+}
+
 export function lastSdkSessionId(
   projectId: string,
   marvinSessionId: string,
 ): string | null {
   const key = cacheKey(projectId, marvinSessionId);
   const cached = sdkSessionIdCache.get(key);
-  if (cached) return cached;
+  if (cached) {
+    cacheSdkSessionId(key, cached); // refresh recency
+    return cached;
+  }
   const path = marvinPaths.sessionFile(projectId, marvinSessionId);
   if (!existsSync(path)) return null;
   const raw = readFileSync(path, "utf-8");
@@ -482,13 +508,13 @@ export function lastSdkSessionId(
     try {
       const turn = JSON.parse(t) as SessionTurn;
       if (turn.type === "turn.completed" && turn.sessionId) {
-        sdkSessionIdCache.set(key, turn.sessionId);
+        cacheSdkSessionId(key, turn.sessionId);
         return turn.sessionId;
       }
       if (turn.type === "cli.event") {
         const id = sdkSessionIdOfEvent(turn.event);
         if (id) {
-          sdkSessionIdCache.set(key, id);
+          cacheSdkSessionId(key, id);
           return id;
         }
       }
@@ -523,7 +549,7 @@ export function rememberSdkSessionId(
   sdkSessionId: string,
 ): void {
   if (!sdkSessionId) return;
-  sdkSessionIdCache.set(cacheKey(projectId, marvinSessionId), sdkSessionId);
+  cacheSdkSessionId(cacheKey(projectId, marvinSessionId), sdkSessionId);
 }
 
 /** List sessions for a project, newest first (by mtime of the .jsonl). */

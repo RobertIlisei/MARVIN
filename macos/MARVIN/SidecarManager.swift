@@ -22,6 +22,7 @@
 
 import AppKit
 import Foundation
+import MARVINLogic
 
 @MainActor
 final class SidecarManager {
@@ -98,15 +99,11 @@ final class SidecarManager {
         // Open / create the log file. We append rather than truncate
         // so a crash report kept across sessions stays readable. If
         // the file grows past 10 MB, rotate it once at startup.
+        // `prepareLog` only creates a MISSING file: the unconditional
+        // `createFile` that was here emptied the log on every start, so a
+        // restart after an OOM wiped V8's own record of it (2026-12-03).
         if let logURL = logPath {
-            let dir = logURL.deletingLastPathComponent()
-            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-            rotateLogIfNeeded(at: logURL)
-            FileManager.default.createFile(
-                atPath: logURL.path,
-                contents: nil,
-                attributes: nil
-            )
+            SidecarLaunch.prepareLog(at: logURL)
             // Open for appending. If the rotate left a fresh empty
             // file, this still works.
             if let handle = try? FileHandle(forWritingTo: logURL) {
@@ -119,7 +116,9 @@ final class SidecarManager {
 
         let proc = Process()
         proc.executableURL = nodeURL
-        proc.arguments = [serverURL.path]
+        // `--max-old-space-size` (SidecarLaunch.heapLimitMB): headroom over
+        // Node's ~4 GB default, which the sidecar hit on 2026-12-03.
+        proc.arguments = SidecarLaunch.nodeArguments(serverPath: serverURL.path)
         // Working directory must be the sidecar package dir so Next's
         // standalone server.js resolves its `.next/` neighbour.
         proc.currentDirectoryURL = serverURL.deletingLastPathComponent()
@@ -265,18 +264,5 @@ final class SidecarManager {
         let data = pipe.fileHandleForReading.readDataToEndOfFile()
         guard let out = String(data: data, encoding: .utf8) else { return [] }
         return out.split(whereSeparator: \.isNewline).compactMap { pid_t($0.trimmingCharacters(in: .whitespaces)) }
-    }
-
-    /// Rotate the sidecar log if it's grown past 10 MB. We keep one
-    /// previous log (`sidecar.log.1`) and discard older ones —
-    /// MARVIN's debugging signal is "what just happened", not "what
-    /// happened three weeks ago," so a tiny ring is right.
-    private func rotateLogIfNeeded(at url: URL) {
-        let attrs = try? FileManager.default.attributesOfItem(atPath: url.path)
-        let size = (attrs?[.size] as? NSNumber)?.intValue ?? 0
-        guard size > 10 * 1024 * 1024 else { return }
-        let prev = url.appendingPathExtension("1")
-        try? FileManager.default.removeItem(at: prev)
-        try? FileManager.default.moveItem(at: url, to: prev)
     }
 }

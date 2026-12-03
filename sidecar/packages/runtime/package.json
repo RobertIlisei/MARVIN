@@ -46,6 +46,7 @@
     "./session-attention": "./src/session-attention.ts",
     "./session-activity": "./src/session-activity.ts",
     "./telemetry": "./src/telemetry.ts",
+    "./memory-telemetry": "./src/memory-telemetry.ts",
     "./integration-job": {
       "types": "./src/integration-job.ts",
       "default": "./src/integration-job.ts"

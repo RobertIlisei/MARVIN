@@ -8,6 +8,30 @@ For the live picture of what's active, deferred, or not planned, see [`docs/road
 
 ---
 
+- **2026-12-03 - Sidecar heap: 8 GB ceiling, a memory line every 10 minutes, and a log that survives the crash.**
+
+  *Symptom.* 04:50, "Reached heap limit" again, after the graph fix above: the
+  last GCs (Mark-Compact 4036 -> 4030 MB) freed almost nothing at Node's ~4 GB
+  default ceiling, so the memory was retained, not garbage. ~13 agri tabs,
+  27 worktrees. *What was ruled out, with evidence.* The per-turn path
+  (orchestrator + `runAgent` + design hooks + transcript + live-turn registry,
+  SDK `query` stubbed, 200 KB tool results) does not retain anything: 600
+  turns, heap 52 -> 54 MB once the 60 s live-turn grace has passed, and a
+  snapshot diff shows only compiled code. The `/api/chat/announce` SSE stream
+  releases its subscription when a client disconnects (measured on a probe
+  instance of the bundled sidecar: 20 open streams, all freed on close). The
+  root retainer is NOT identified: the real Agent SDK, Next.js and the
+  polling routes were not reproduced. *Why it stayed hidden.* `SidecarManager`
+  called `createFile` on every start, which empties an existing log, so every
+  restart wiped V8's own "Last few GCs" / JS stack trace. *Changes.* The
+  bundled sidecar runs with `--max-old-space-size=8192` (headroom, not a fix);
+  `instrumentation.ts` logs `{"kind":"process.memory", rssMb, heapUsedMb,
+  heapLimitMb, heapShare, externalMb, ...}` at boot and every 10 minutes; the
+  log is created only when missing (rotation at 10 MB unchanged); the resume-id
+  cache in `session.ts` is an LRU of 512 (it had no eviction; small entries, so
+  hygiene, not the cause). *Verification.* `runtime/tests/memory-telemetry.test.ts`,
+  `runtime/tests/sdk-session-id-cache.test.ts`, MARVINTests suite "sidecar launch".
+
 - **2026-12-02 - The sidecar no longer parses a huge graph.json in its own heap (ADR-0041 addendum).**
 
   *Symptom.* The bundled sidecar died four times in 24 h with "Reached heap

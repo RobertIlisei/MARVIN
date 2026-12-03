@@ -21,6 +21,11 @@ export async function register(): Promise<void> {
   const { gitReadsTakeNoLock } = await import("@marvin/runtime/git-env");
   gitReadsTakeNoLock();
 
+  // 2026-12-03 heap OOM: one `process.memory` line now and every 10 minutes,
+  // so the next heap growth shows in sidecar.log with its start and its rate.
+  const { startMemoryTelemetry } = await import("@marvin/runtime/memory-telemetry");
+  startMemoryTelemetry();
+
   const { setWakeupFireHandler, armAll } = await import(
     "@marvin/runtime/wakeup-scheduler"
   );

@@ -8895,6 +8895,32 @@ runner.suite("editor area: tab width, truncation and equal names") {
     }
 }
 
+// MARK: - sidecar launch: heap ceiling and a log that survives a restart (2026-12-03 OOM)
+runner.suite("sidecar launch") {
+    runner.test("node gets the 8 GB old-space ceiling before server.js") {
+        let args = SidecarLaunch.nodeArguments(serverPath: "/x/server.js")
+        runner.expect(args, equals: ["--max-old-space-size=8192", "/x/server.js"], "argv")
+    }
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("marvin-sidecar-log-\(UUID().uuidString)")
+    let log = dir.appendingPathComponent("sidecar.log")
+    runner.test("a restart keeps the previous process's log (no truncation)") {
+        SidecarLaunch.prepareLog(at: log)
+        runner.expect(FileManager.default.fileExists(atPath: log.path), "created when missing")
+        try? "FATAL ERROR: Reached heap limit\n".write(to: log, atomically: true, encoding: .utf8)
+        SidecarLaunch.prepareLog(at: log)
+        let kept = (try? String(contentsOf: log, encoding: .utf8)) ?? ""
+        runner.expect(kept.contains("Reached heap limit"), "crash record survives the next start")
+    }
+    runner.test("past the size limit it rotates to .1 and starts a fresh file") {
+        SidecarLaunch.prepareLog(at: log, rotateAtBytes: 8)
+        let rotated = (try? String(contentsOf: log.appendingPathExtension("1"), encoding: .utf8)) ?? ""
+        runner.expect(rotated.contains("Reached heap limit"), "old content moved to sidecar.log.1")
+        let size = ((try? FileManager.default.attributesOfItem(atPath: log.path))?[.size] as? NSNumber)?.intValue ?? -1
+        runner.expect(size, equals: 0, "fresh log is empty")
+    }
+    try? FileManager.default.removeItem(at: dir)
+}
+
 runner.suite("editor area: the chrome must not be laid out under the title bar") {
     // The two files, as they ship.
     let fileViewer = (try? String(contentsOfFile: editorMacosDir + "/MARVIN/FileViewerView.swift", encoding: .utf8)) ?? ""
